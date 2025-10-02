@@ -35,6 +35,7 @@ class UserInputHandler(BaseModule):
             content_data = self.get_session_data("content_suggestions")
             suggested_titles = content_data.get("sermon_titles", [])
             suggested_descriptions = content_data.get("youtube_descriptions", [])
+            extracted_metadata = content_data.get("extracted_metadata", {})
 
             self.log_progress("Starting interactive user input session...")
 
@@ -42,21 +43,44 @@ class UserInputHandler(BaseModule):
             print("📝 SERMON METADATA COLLECTION")
             print("="*80 + "\n")
 
+            # Show extracted metadata if available
+            if extracted_metadata:
+                print("ℹ️  The following information was extracted from YouTube metadata:")
+                if extracted_metadata.get("preacher"):
+                    print(f"   Preacher: {extracted_metadata['preacher']}")
+                if extracted_metadata.get("date"):
+                    print(f"   Date: {extracted_metadata['date']}")
+                if extracted_metadata.get("bible_reading"):
+                    print(f"   Bible Reading: {extracted_metadata['bible_reading']}")
+                print("\n   (These will be used as defaults - press Enter to accept or type to override)\n")
+
             # Collect sermon title
             selected_title = self._select_title(suggested_titles)
 
             # Collect description
             selected_description = self._select_description(suggested_descriptions)
 
-            # Collect sermon details
+            # Collect sermon details with extracted metadata as defaults
             print("\n" + "-"*80)
             print("SERMON DETAILS")
             print("-"*80 + "\n")
 
-            preacher_name = self._get_input("Preacher name", required=True)
-            sermon_date = self._get_date_input("Sermon date (YYYY-MM-DD)", required=True)
+            preacher_name = self._get_input(
+                "Preacher name",
+                required=True,
+                default=extracted_metadata.get("preacher", "")
+            )
+            sermon_date = self._get_date_input(
+                "Sermon date (YYYY-MM-DD)",
+                required=True,
+                default=extracted_metadata.get("date", "")
+            )
             series_name = self._get_input("Series name (leave blank if not part of a series)", required=False)
-            bible_reading = self._get_input("Bible reading/passage (e.g., '1 Samuel 1-3')", required=True)
+            bible_reading = self._get_input(
+                "Bible reading/passage (e.g., '1 Samuel 1-3')",
+                required=True,
+                default=extracted_metadata.get("bible_reading", "")
+            )
 
             # Album art / thumbnail
             print("\n" + "-"*80)
@@ -201,16 +225,16 @@ class UserInputHandler(BaseModule):
             else:
                 print("❌ This field is required")
 
-    def _get_date_input(self, prompt: str, required: bool = True) -> str:
+    def _get_date_input(self, prompt: str, required: bool = True, default: str = "") -> str:
         """Get date input from user with validation."""
-        # Suggest today's date
-        today = datetime.now().strftime("%Y-%m-%d")
+        # Use extracted date as default, or today's date
+        suggested_date = default if default else datetime.now().strftime("%Y-%m-%d")
 
         while True:
-            date_str = input(f"{prompt} [{today}]: ").strip()
+            date_str = input(f"{prompt} [{suggested_date}]: ").strip()
 
             if not date_str:
-                date_str = today
+                date_str = suggested_date
 
             # Validate date format
             try:

@@ -47,12 +47,23 @@ class ContentSuggester(BaseModule):
 
         full_transcript = transcription_data.get("full_transcript", "")
         video_title = youtube_data.get("title", "")
+        video_description = youtube_data.get("description", "")
+        upload_date = youtube_data.get("upload_date", "")
 
         if not full_transcript or len(full_transcript) < 100:
             self.logger.error("No valid transcript found in session data")
             return False
 
         try:
+            # Extract metadata from YouTube info
+            self.log_progress("Extracting metadata from YouTube info...")
+            metadata = self._extract_metadata(video_title, video_description, upload_date, full_transcript)
+
+            if metadata:
+                self.logger.info(f"✅ Extracted metadata - Preacher: {metadata.get('preacher', 'Unknown')}, "
+                               f"Date: {metadata.get('date', 'Unknown')}, "
+                               f"Bible Reading: {metadata.get('bible_reading', 'Unknown')}")
+
             self.log_progress("Generating sermon titles using Claude...")
 
             # Generate sermon titles
@@ -74,16 +85,18 @@ class ContentSuggester(BaseModule):
             self.logger.info(f"✅ Generated {len(descriptions)} description options")
 
             # Save suggestions to file
-            suggestions_file = self._save_suggestions(titles, descriptions)
+            suggestions_file = self._save_suggestions(titles, descriptions, metadata)
 
             # Update session data
             content_update = {
                 "sermon_titles": titles,
                 "youtube_descriptions": descriptions,
+                "extracted_metadata": metadata or {},
                 "suggestions_file": str(suggestions_file) if suggestions_file else "",
                 "generation_stats": {
                     "titles_generated": len(titles),
                     "descriptions_generated": len(descriptions),
+                    "metadata_extracted": bool(metadata),
                     "model_used": settings.ANTHROPIC_MODEL
                 }
             }
@@ -93,6 +106,72 @@ class ContentSuggester(BaseModule):
         except Exception as e:
             self.logger.error(f"Error in content suggestion: {str(e)}")
             return False
+
+    def _extract_metadata(self, video_title: str, video_description: str, upload_date: str, transcript: str) -> Optional[Dict[str, str]]:
+        """Extract preacher name, date, and bible reading from YouTube metadata."""
+        try:
+            prompt = f"""Analyze the YouTube video metadata and extract the following information about this sermon:
+
+YOUTUBE VIDEO TITLE: {video_title}
+
+YOUTUBE VIDEO DESCRIPTION:
+{video_description}
+
+UPLOAD DATE: {upload_date}
+
+TRANSCRIPT EXCERPT (first 500 words):
+{' '.join(transcript.split()[:500])}
+
+Please extract:
+1. PREACHER NAME: The name of the person preaching (first name and last name)
+2. SERMON DATE: The date the sermon was given (format: YYYY-MM-DD)
+3. BIBLE READING: The Bible passage(s) referenced (e.g., "1 Samuel 1-3", "Matthew 5:1-12")
+
+If you cannot determine any field with confidence, use null for that field.
+
+Return your response as a JSON object with this exact format:
+{{
+  "preacher": "First Last",
+  "date": "YYYY-MM-DD",
+  "bible_reading": "Book Chapter:Verse-Verse"
+}}
+
+IMPORTANT: Return ONLY the JSON object, no other text."""
+
+            self.logger.debug("Calling Claude API for metadata extraction...")
+
+            response = self.client.messages.create(
+                model=settings.ANTHROPIC_MODEL,
+                max_tokens=1000,
+                messages=[{"role": "user", "content": prompt}]
+            )
+
+            response_text = response.content[0].text.strip()
+            self.logger.debug(f"Claude metadata response: {response_text[:200]}...")
+
+            # Parse JSON response
+            json_match = re.search(r'\{.*\}', response_text, re.DOTALL)
+            if not json_match:
+                self.logger.warning("No JSON found in metadata extraction response")
+                return None
+
+            json_str = json_match.group()
+            metadata = json.loads(json_str)
+
+            # Clean up null values
+            cleaned_metadata = {}
+            if metadata.get("preacher") and metadata["preacher"] != "null":
+                cleaned_metadata["preacher"] = metadata["preacher"]
+            if metadata.get("date") and metadata["date"] != "null":
+                cleaned_metadata["date"] = metadata["date"]
+            if metadata.get("bible_reading") and metadata["bible_reading"] != "null":
+                cleaned_metadata["bible_reading"] = metadata["bible_reading"]
+
+            return cleaned_metadata if cleaned_metadata else None
+
+        except Exception as e:
+            self.logger.warning(f"Error extracting metadata: {e}")
+            return None
 
     def _generate_sermon_titles(self, transcript: str, original_title: str = "") -> List[str]:
         """Generate sermon title suggestions using Claude."""
@@ -223,7 +302,7 @@ IMPORTANT: Return ONLY the JSON object, no other text."""
             self.logger.error(f"Error generating descriptions: {e}")
             return []
 
-    def _save_suggestions(self, titles: List[str], descriptions: List[str]) -> Optional[Path]:
+    def _save_suggestions(self, titles: List[str], descriptions: List[str], metadata: Optional[Dict[str, str]] = None) -> Optional[Path]:
         """Save content suggestions to JSON file."""
         try:
             suggestions_file = self.create_output_path("content_suggestions.json")
@@ -231,6 +310,7 @@ IMPORTANT: Return ONLY the JSON object, no other text."""
             content = {
                 "sermon_titles": titles,
                 "youtube_descriptions": descriptions,
+                "extracted_metadata": metadata or {},
                 "generated_at": self.get_timestamp()
             }
 

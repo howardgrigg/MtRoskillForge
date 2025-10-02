@@ -115,6 +115,7 @@ FINAL_MP3_QUALITY = 2  # VBR quality (0-9, lower = better)
 CLEANUP_INTERMEDIATE_FILES = True      # Remove intermediate audio processing files
 KEEP_INTERMEDIATE_AUDIO = False        # Keep all intermediate audio versions (for debugging)
 KEEP_DEBUG_FILES = False               # Keep other debug files
+CLEANUP_SESSION_FOLDER = True          # Move processing files to logs/ folder at end, keep only final outputs
 
 # Logging settings
 LOG_LEVEL = "INFO"

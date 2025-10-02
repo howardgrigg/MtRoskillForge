@@ -107,7 +107,17 @@ class FinalPodcastCreator(BaseModule):
                 }
             }
 
-            return self.update_session_data("final_podcast", podcast_data)
+            success = self.update_session_data("final_podcast", podcast_data)
+
+            if not success:
+                return False
+
+            # Cleanup and organize session folder
+            if settings.CLEANUP_SESSION_FOLDER:
+                self.log_progress("Organizing session folder...")
+                self._cleanup_session_folder(youtube_data)
+
+            return True
 
         except Exception as e:
             self.logger.error(f"Error creating final podcast: {str(e)}")
@@ -271,6 +281,59 @@ class FinalPodcastCreator(BaseModule):
             "title": user_data.get("selected_title", "Not set"),
             "preacher": user_data.get("preacher_name", "Not set")
         }
+
+    def _cleanup_session_folder(self, youtube_data: Dict) -> None:
+        """Move processing files to logs folder, keep only final outputs."""
+        try:
+            # Create logs directory
+            logs_dir = self.session_dir / "logs"
+            logs_dir.mkdir(exist_ok=True)
+
+            self.logger.info("🗂️  Organizing session folder...")
+
+            # Define what to keep in root directory
+            # - reels/ folder (contains all vertical videos)
+            # - Final podcast MP3
+            # - logs/ folder (where we're moving things)
+
+            moved_count = 0
+            for item in self.session_dir.iterdir():
+                should_move = True
+
+                # Never move the logs folder or reels folder
+                if item.name in ["logs", "reels"]:
+                    should_move = False
+
+                # Keep final podcast MP3 (has the sermon date in filename)
+                elif item.suffix.lower() == '.mp3':
+                    should_move = False  # Final podcast MP3
+
+                # Move everything else (video files, wav files, json files, etc.)
+                if should_move:
+                    try:
+                        dest = logs_dir / item.name
+                        # If destination exists, remove it first
+                        if dest.exists():
+                            if dest.is_dir():
+                                shutil.rmtree(dest)
+                            else:
+                                dest.unlink()
+                        shutil.move(str(item), str(dest))
+                        moved_count += 1
+                        self.logger.debug(f"   Moved: {item.name}")
+                    except Exception as e:
+                        self.logger.warning(f"Could not move {item.name}: {e}")
+
+            self.logger.info(f"✅ Moved {moved_count} processing files to logs/")
+
+            # Log what's left in root
+            remaining = [f.name for f in self.session_dir.iterdir() if f.name != "logs"]
+            if remaining:
+                self.logger.info(f"📁 Final outputs in session root: {', '.join(remaining)}")
+
+        except Exception as e:
+            self.logger.warning(f"Error during cleanup: {e}")
+            # Don't fail the module if cleanup fails
 
     def get_output_summary(self) -> Optional[Dict[str, Any]]:
         """Get output summary for logging."""
